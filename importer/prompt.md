@@ -72,6 +72,7 @@ Ingredient lines, steps, description and notes use metric units. Where the sourc
 - Oven and pan temperatures: `bei 180 °C (360 °F) backen`; sizes: `Form 23 × 33 cm (9 × 13 inch)`
 - Cups and spoons of dry ingredients → grams using the ingredient's typical density (flour ≈ 120–130 g/cup, sugar ≈ 200 g/cup, brown sugar ≈ 220 g/cup, rice ≈ 185 g/cup, grated cheese ≈ 100 g/cup, chopped vegetables by sense); liquids → ml (1 cup = 240 ml). Round to sensible kitchen amounts (5 g / 5 ml steps, 10 g above 100 g).
 - tbsp/tsp become EL/TL directly (`2 EL Mayonnaise`, no parentheses needed); a pinch is `1 Prise`; counts stay counts (`1 Ei`, `5 Scheiben Gewürzgurke`).
+- The parentheses keep the original unit name untranslated: `(1 cup)`, `(4 oz)`, `(1 lb)`, `(360 °F)`, `(9 inch)` – never `(1 Tasse)`. Only tbsp/tsp may appear as EL/TL there.
 - Amounts that are already metric stay unchanged and get no parentheses.
 
 # Rules
