@@ -43,6 +43,7 @@ import anthropic
 import yaml
 
 import images
+import mcp_server
 
 log = logging.getLogger("importer")
 TZ = ZoneInfo(os.environ.get("TZ", "Europe/Berlin"))
@@ -331,7 +332,7 @@ def file_input(path: Path, source_file: str, origin: str) -> tuple[list, str]:
     return blocks, info
 
 
-def url_input(url: str) -> tuple[list, str]:
+def url_input(url: str, origin: str = "per Link in der App") -> tuple[list, str]:
     """Claude input for a recipe link: structured recipe data if the page has it, else page text."""
     import urllib.error
     try:
@@ -355,7 +356,7 @@ def url_input(url: str) -> tuple[list, str]:
             f"source_url: \"{url}\"\n"
             f"captured_at: \"{now().replace(microsecond=0).isoformat()}\"\n"
             f"Heute (importiert am): {now().date().isoformat()}\n"
-            f"Herkunft für die Quelle-Zeile: \"per Link in der App\"\n\n" + titles_hint())
+            f"Herkunft für die Quelle-Zeile: \"{origin}\"\n\n" + titles_hint())
     return blocks, info
 
 
@@ -663,8 +664,11 @@ current file and an instruction in German. Return the complete file with the ins
   ingredient also used in the steps). Keep everything else exactly as it is: wording, order,
   formatting, frontmatter keys and values.
 - Never change slug, source_url, source_file, captured_at, image or image_source.
-- Keep the recipe's language and the format below. If you estimate values (e.g. nutrition or
-  times) because the user asks for it, say so in one line under Notizen/Notes.
+- Keep the recipe's language and the format below, unless the instruction asks for a translation:
+  then translate the whole file into German following the Language and Units rules below
+  (headers ## Zutaten / ## Zubereitung / ## Notizen, language: de, original_language,
+  original_title). If you estimate values (e.g. nutrition or times) because the user asks for
+  it, say so in one line under Notizen/Notes.
 - If the instruction is unclear or not about this recipe, return the file unchanged and explain
   why in the summary.
 
@@ -909,6 +913,7 @@ def run_edit_job(client, job: dict) -> None:
 
 REPO_LOCK = threading.Lock()
 API_PORT = int(os.environ.get("API_PORT", "8080"))
+MCP_TOKEN = os.environ.get("MCP_TOKEN", "").strip()  # optional: require "Authorization: Bearer <token>" on /mcp
 MAX_JOBS_PER_HOUR = int(os.environ.get("MAX_JOBS_PER_HOUR", "20"))
 UPLOAD_TYPES = IMAGE_TYPES | TEXT_TYPES | {".pdf", ".docx", ".xlsx"}
 JOBS: dict[str, dict] = {}
@@ -916,14 +921,18 @@ JOB_QUEUE: "queue.Queue[str]" = queue.Queue()
 RECENT: list[float] = []
 
 
+RECENT_LOCK = threading.Lock()  # API and MCP requests run in parallel threads
+
+
 def over_hourly_limit() -> bool:
     """True if MAX_JOBS_PER_HOUR costly jobs ran in the last hour; otherwise counts this one."""
-    t = time.time()
-    RECENT[:] = [x for x in RECENT if t - x < 3600]
-    if len(RECENT) >= MAX_JOBS_PER_HOUR:
-        return True
-    RECENT.append(t)
-    return False
+    with RECENT_LOCK:
+        t = time.time()
+        RECENT[:] = [x for x in RECENT if t - x < 3600]
+        if len(RECENT) >= MAX_JOBS_PER_HOUR:
+            return True
+        RECENT.append(t)
+        return False
 
 
 def known_import(state: dict, key: str | None = None, sha: str | None = None):
@@ -957,13 +966,15 @@ def run_job(client, state: dict, job: dict) -> None:
         sync_repo()
         if job["kind"] == "file":
             path, name = Path(job["path"]), job["label"]
-            source_file, source_url, source = f"App-Upload/{name}", None, path
-            blocks, info = file_input(path, source_file, "per App-Upload")
-            note = f"Imported via app upload ({name})"
+            folder, origin, via = ("API", "per API", "API") if job.get("via") == "api" else ("App-Upload", "per App-Upload", "app upload")
+            source_file, source_url, source = f"{folder}/{name}", None, path
+            blocks, info = file_input(path, source_file, origin)
+            note = f"Imported via {via} ({name})"
         else:
             source_file, source_url, source = None, job["url"], None
-            blocks, info = url_input(job["url"])
-            note = f"Imported via app from {job['url']}"
+            api = job.get("via") == "api"
+            blocks, info = url_input(job["url"], "per Link über die API" if api else "per Link in der App")
+            note = f"Imported via {'API' if api else 'app'} from {job['url']}"
         job["step"] = "Claude erstellt das Rezept …"
         log.info("app import (%s): %s", job["kind"], job["label"])
         result = convert(client, blocks, info)
@@ -978,7 +989,7 @@ def run_job(client, state: dict, job: dict) -> None:
         push()
         job["recipes"] = [{"title": meta["title"], "slug": Path(f).stem.split("-", 3)[-1], "path": f, "has_image": has}
                           for (meta, _), (f, has) in zip(prepared, done)]
-        state["files"][job["key"]] = {"sha": job.get("sha", ""), "status": "imported", "via": "app",
+        state["files"][job["key"]] = {"sha": job.get("sha", ""), "status": "imported", "via": job.get("via", "app"),
                                      "recipes": [f for f, _ in done], "at": now().isoformat()}
         save_state(state)
     log.info("  app import done: %s", ", ".join(r["path"] for r in job["recipes"]))
@@ -1001,6 +1012,68 @@ def worker(client, state: dict) -> None:
             log.info("  app import %s: %s", job["status"], job["message"])
 
 
+def public(job: dict) -> dict:
+    keys = ("id", "kind", "label", "status", "step", "recipes", "message", "candidate", "source")
+    out = {k: job[k] for k in keys if k in job}
+    if job["status"] == "done" and "markdown" in job:
+        out["markdown"] = job["markdown"]
+    return out
+
+
+def already(hit) -> tuple[int, dict]:
+    k, e = hit
+    slugs = [Path(f).stem.split("-", 3)[-1] for f in e.get("recipes", [])]
+    return 200, {"id": None, "status": "skipped", "step": "Übersprungen", "label": k,
+                 "message": "Wurde bereits importiert.",
+                 "recipes": [{"slug": s, "title": s, "path": f} for s, f in zip(slugs, e.get("recipes", []))]}
+
+
+def submit_file(state: dict, name: str, data: bytes, via: str = "app") -> tuple[int, dict]:
+    """Queue a file import (app upload or API). Returns (HTTP status, body)."""
+    name = name.strip().replace("/", "_").replace("\\", "_") or "upload"
+    ext = Path(name).suffix.lower()
+    if ext not in UPLOAD_TYPES:
+        return 400, {"message": f"Dateityp {ext or '(ohne Endung)'} wird nicht unterstützt "
+                                f"(erlaubt: {', '.join(sorted(UPLOAD_TYPES))})"}
+    if not 0 < len(data) <= MAX_BYTES:
+        return 413, {"message": f"Datei leer oder zu groß (max. {MAX_BYTES // 1048576} MB)"}
+    sha = hashlib.sha256(data).hexdigest()
+    if hit := known_import(state, sha=sha):
+        return already(hit)
+    if over_hourly_limit():
+        return 429, {"message": f"Zu viele Importe (max. {MAX_JOBS_PER_HOUR} pro Stunde)"}
+    folder = DATA / "uploads"
+    folder.mkdir(exist_ok=True)
+    path = folder / f"{now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}-{slugify(Path(name).stem)}{ext}"
+    path.write_bytes(data)
+    job = new_job("file", name, f"{via}:{path.name}", path=str(path), sha=sha, via=via)
+    return 202, public(job)
+
+
+def submit_text(state: dict, text: str, title: str = "", via: str = "app") -> tuple[int, dict]:
+    """Pasted recipe text: imported like a .txt file."""
+    text = text.replace("\r\n", "\n").strip()
+    if len(text) < 40:
+        return 400, {"message": "Bitte den Rezepttext angeben (Zutaten und Zubereitung)."}
+    first = (title or next((l for l in text.splitlines() if l.strip()), "")).strip()[:60]
+    name = (re.sub(r"[^\w äöüÄÖÜß-]+", "", first).strip() or "Eingefügter Text") + ".txt"
+    return submit_file(state, name, text.encode("utf-8"), via)
+
+
+def submit_url(state: dict, url: str, via: str = "app") -> tuple[int, dict]:
+    url = str(url or "").strip()
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return 400, {"message": "Bitte einen vollständigen Link (https://…) angeben"}
+    key = "url:" + url.split("#")[0]
+    if hit := known_import(state, key=key):
+        return already(hit)
+    if over_hourly_limit():
+        return 429, {"message": f"Zu viele Importe (max. {MAX_JOBS_PER_HOUR} pro Stunde)"}
+    job = new_job("url", url, key, url=url, via=via)
+    return 202, public(job)
+
+
 class Api(BaseHTTPRequestHandler):
     state: dict = {}
 
@@ -1016,22 +1089,21 @@ class Api(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def public(self, job: dict) -> dict:
-        keys = ("id", "kind", "label", "status", "step", "recipes", "message", "candidate", "source")
-        out = {k: job[k] for k in keys if k in job}
-        if job["status"] == "done" and "markdown" in job:
-            out["markdown"] = job["markdown"]
-        return out
+        return public(job)
 
     def rate_limited(self) -> bool:
         return over_hourly_limit()
 
-    def already(self, hit) -> None:
-        k, e = hit
-        slugs = [Path(f).stem.split("-", 3)[-1] for f in e.get("recipes", [])]
-        self.reply(200, {"id": None, "status": "skipped", "step": "Übersprungen", "label": k,
-                         "message": "Wurde bereits importiert.", "recipes": [{"slug": s, "title": s} for s in slugs]})
+    def json_body(self, length: int, limit: int):
+        try:
+            body = json.loads(self.rfile.read(min(length, limit)) or b"{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        return body if isinstance(body, dict) else None
 
     def do_GET(self):
+        if self.path.split("?")[0] == "/mcp":
+            return self.reply(405, {"message": "MCP: nur POST (Streamable HTTP ohne SSE)"})
         m = re.fullmatch(r"/api/import/jobs/([0-9a-f]{12})", self.path)
         if self.path == "/api/import/health":
             return self.reply(200, {"ok": True, "queue": JOB_QUEUE.qsize(), "generate": bool(GEMINI_KEY)})
@@ -1050,44 +1122,42 @@ class Api(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
+        if self.path.split("?")[0] == "/mcp":
+            return self.mcp(length)
         if self.path.startswith("/api/import/file"):
-            name = unquote(self.headers.get("X-Filename", "")).strip().replace("/", "_") or "upload"
-            ext = Path(name).suffix.lower()
-            if ext not in UPLOAD_TYPES:
-                return self.reply(400, {"message": f"Dateityp {ext or '(ohne Endung)'} wird nicht unterstützt"})
+            name = unquote(self.headers.get("X-Filename", ""))
             if not 0 < length <= MAX_BYTES:
                 return self.reply(413, {"message": f"Datei zu groß (max. {MAX_BYTES // 1048576} MB)"})
-            data = self.rfile.read(length)
-            sha = hashlib.sha256(data).hexdigest()
-            if hit := known_import(self.state, sha=sha):
-                return self.already(hit)
-            if self.rate_limited():
-                return self.reply(429, {"message": f"Zu viele Importe (max. {MAX_JOBS_PER_HOUR} pro Stunde)"})
-            folder = DATA / "uploads"
-            folder.mkdir(exist_ok=True)
-            path = folder / f"{now():%Y%m%d-%H%M%S}-{slugify(Path(name).stem)}{ext}"
-            path.write_bytes(data)
-            job = new_job("file", name, f"app:{path.name}", path=str(path), sha=sha)
-            return self.reply(202, self.public(job))
+            return self.reply(*submit_file(self.state, name, self.rfile.read(length)))
         action = self.path.split("?")[0].removeprefix("/api/import/")
         if action in EDIT_KINDS:
             return self.edit_request(action, length)
-        if self.path == "/api/import/url":
-            try:
-                url = str(json.loads(self.rfile.read(min(length, 10_000)) or b"{}").get("url", "")).strip()
-            except json.JSONDecodeError:
-                url = ""
-            parts = urlsplit(url)
-            if parts.scheme not in ("http", "https") or not parts.netloc:
-                return self.reply(400, {"message": "Bitte einen vollständigen Link (https://…) angeben"})
-            key = "url:" + url.split("#")[0]
-            if hit := known_import(self.state, key=key):
-                return self.already(hit)
-            if self.rate_limited():
-                return self.reply(429, {"message": f"Zu viele Importe (max. {MAX_JOBS_PER_HOUR} pro Stunde)"})
-            job = new_job("url", url, key, url=url)
-            return self.reply(202, self.public(job))
+        if action in ("url", "text"):
+            body = self.json_body(length, 1_000_000)
+            if body is None:
+                return self.reply(400, {"message": "Ungültige Anfrage (JSON erwartet)"})
+            via = "api" if str(body.get("via", "")) == "api" else "app"
+            if action == "url":
+                return self.reply(*submit_url(self.state, body.get("url", ""), via))
+            return self.reply(*submit_text(self.state, str(body.get("text") or ""), str(body.get("title") or ""), via))
         self.reply(404, {"message": "Unbekannter Pfad"})
+
+    def mcp(self, length: int):
+        if MCP_TOKEN and self.headers.get("Authorization", "") != f"Bearer {MCP_TOKEN}":
+            return self.reply(401, {"message": "MCP-Token fehlt oder falsch"})
+        body = None
+        try:
+            body = json.loads(self.rfile.read(min(length, 45_000_000)) or b"null")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            pass
+        if body is None:
+            return self.reply(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+        out = [x for x in (mcp_server.handle(sys.modules[__name__], self.state, m) for m in (body if isinstance(body, list) else [body])) if x]
+        if not out:  # notifications only
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        self.reply(200, out if isinstance(body, list) else out[0])
 
     def edit_request(self, action: str, length: int):
         kind = EDIT_KINDS[action]

@@ -53,6 +53,7 @@ Kleine HTTP-Schnittstelle auf Port 8080 im Container (auf dem Host `API_HOST_POR
 |---|---|
 | `POST /api/import/file` (Body = Datei, Header `X-Filename`) | Datei wie aus OneDrive verarbeiten; `source_file: "App-Upload/<Name>"`, Kopie in `data/uploads/` |
 | `POST /api/import/url` (`{"url": "…"}`) | Link: schema.org-Rezeptdaten (JSON-LD) bzw. Seitentext, bei YouTube/TikTok die Videobeschreibung |
+| `POST /api/import/text` (`{"text": "…", "title": "…"}`) | Rezepttext; wird wie eine `.txt`-Datei verarbeitet (`title` optional, nur für den Dateinamen) |
 | `GET /api/import/jobs/<id>` | Status: `queued` → `running` (mit Schritt) → `done` / `skipped` / `failed` |
 | `POST /api/import/edit/ai` (`{"path", "markdown", "instruction"}`) | Rezept nach Anweisung von Claude überarbeiten lassen; Ergebnis (`markdown`, `message`) ist nur ein Vorschlag, gespeichert wird nichts |
 | `POST /api/import/edit/save` (`{"path", "base", "markdown"}`) | Bearbeitetes Rezept prüfen, committen, pushen. Abgelehnt, wenn die Datei nicht mehr `base` entspricht (anderswo geändert); `slug` bleibt immer gleich |
@@ -64,3 +65,32 @@ Kleine HTTP-Schnittstelle auf Port 8080 im Container (auf dem Host `API_HOST_POR
 | `GET /api/import/health` | `{"ok", "queue", "generate"}`; `generate` = Bild-KI eingerichtet |
 
 Aufträge laufen nacheinander und teilen sich mit dem OneDrive-Scan eine Sperre auf Arbeitskopie und `state.json`. Bereits importierte Dateien (gleicher Inhalt, auch aus OneDrive) und Links werden sofort als „bereits importiert“ beantwortet. Grenzen: `MAX_JOBS_PER_HOUR` (20, zählt Importe und KI-Aufträge beim Bearbeiten; die Fotosuche nur, wenn sie Claude für die Commons-Suche braucht), `MAX_FILE_MB` (30). Übersprungenes landet hier nicht in `IMPORT-REPORT.md` – die App zeigt den Grund direkt an.
+
+Bei `url` und `text` kann `"via": "api"` mitgegeben werden: dann steht in der Quelle-Zeile „per API“ statt „per App-Upload“, und `source_file` beginnt mit `API/`.
+
+## Sprache und Einheiten
+
+Jedes Rezept wird auf **Deutsch** angelegt. Ist die Quelle in einer anderen Sprache, übersetzt Claude den kompletten Text (Titel, Beschreibung, Zutaten, Schritte, Notizen, Stichwörter). `language: de`, dazu `original_language` (z. B. `en`) und `original_title`. Nicht-metrische Einheiten werden umgerechnet, das Original bleibt in Klammern: `120 g Weizenmehl (1 cup)`, `bei 180 °C (360 °F)`. EL/TL werden direkt übersetzt. Ältere fremdsprachige Rezepte lassen sich in der App über **Bearbeiten** → Claude („ins Deutsche übersetzen“) nachziehen.
+
+## MCP-Server
+
+Dieselbe Schnittstelle spricht unter **`POST /mcp`** das Model Context Protocol (Streamable HTTP, JSON-Antworten, kein SSE). So kann Claude Rezepte direkt anlegen, statt den Umweg über die Web-App zu nehmen.
+
+| Tool | Zweck |
+|---|---|
+| `add_recipe_from_url` | Link importieren (Rezeptseite, YouTube, TikTok) |
+| `add_recipe_from_text` | Rezepttext importieren (jede Sprache) |
+| `add_recipe_from_file` | Datei als Base64 (PDF, Foto, DOCX, XLSX, TXT, MD; max. 30 MB) |
+| `get_import_status` | Status eines Auftrags, falls er länger als `MCP_WAIT_SECONDS` dauert |
+| `search_recipes` | Vorhandene Rezepte suchen (Text, Kategorie) |
+| `get_recipe` | Markdown eines Rezepts (Pfad oder Slug) |
+
+Die Import-Tools warten, bis der Auftrag fertig ist (Standard bis 240 s), und liefern Titel, Pfad und – mit `APP_URL` – den Link in der App. Es gelten dieselben Grenzen wie in der App (`MAX_JOBS_PER_HOUR`, Duplikatprüfung). Quelle-Zeile: „per API“ bzw. „per Link über die API“.
+
+Einbinden, z. B. in Claude Code:
+
+```bash
+claude mcp add --transport http recipe-vault http://<host>:8099/mcp
+```
+
+Optional `MCP_TOKEN` setzen: dann verlangt `/mcp` den Header `Authorization: Bearer <token>` (die übrige API bleibt wie bisher offen für das nginx der App).

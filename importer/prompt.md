@@ -15,14 +15,16 @@ source_url: "..."       # for web links: the given URL; for files: only if a rea
 source_site: ...        # domain (einfachmalene.de) or creator name (Adam Ragusea); omit if unknown
 source_file: "<given in the user message, copy exactly; omit for web links>"
 captured_at: "<given in the user message, copy exactly unless a date printed on the page is more precise>"
-language: de|en         # language of the recipe text
+language: de            # always de: every recipe is written in German (see Language below)
+original_language: en   # only if the source was not German: its ISO 639-1 code (en, fr, it …)
+original_title: "..."   # only if the source was not German and the title changed: the title as printed, quoted
 extraction_method: ai-fallback
 servings: N             # integer, only if stated (pieces count: 12 muffins → 12)
 prep_time: PT20M        # ISO 8601 durations, only if stated; also cook_time, total_time
 author: ...             # only if stated
 cuisine: ...            # lowercase English (italian, german, japanese …), only if clear
 category: <one of: breakfast, main, side, salad, soup, snack, sauce, bread, baking, dessert, ice-cream, drink>
-keywords: [3-6 lowercase tags in the recipe's language]
+keywords: [3-6 lowercase German tags]
 nutrition:              # only if the source states it; per serving
   serving_size: "1 Portion"
   calories: 0
@@ -35,17 +37,17 @@ nutrition:              # only if the source states it; per serving
 
 <1-2 sentence description taken from the source, no invention.>
 
-## Zutaten            ("## Ingredients" for English recipes)
+## Zutaten
 
 ### <Group>           (optional, e.g. Teig / Füllung)
 
-- 200 g Mehl          (quantity first, then ingredient; keep the source's units; one ingredient per line)
+- 200 g Mehl          (quantity first, then ingredient; one ingredient per line; units see below)
 
-## Zubereitung        ("## Instructions" for English recipes)
+## Zubereitung
 
 1. ...                (numbered; merge tiny fragments, split walls of text; keep temperatures and times)
 
-## Notizen            ("## Notes" for English; optional: tips, variations, storage, and anything you had to interpret)
+## Notizen            (optional: tips, variations, storage, and anything you had to interpret)
 
 ## Quelle
 
@@ -54,9 +56,27 @@ nutrition:              # only if the source states it; per serving
 
 `<Herkunft>` is given in the user message (e.g. `aus OneDrive (PDF)`, `per App-Upload (Foto)`, `per Link in der App`) – copy it. Variants: without URL → `<site or creator> · gespeichert am YYYY-MM-DD · importiert am <today> aus OneDrive (DOCX, ohne URL)`; for a page inside a booklet add the page inside the parentheses: `aus OneDrive (PDF, S. 12)`.
 
+# Language: always German
+
+The vault is German. Write the WHOLE recipe in natural German, whatever language the source is in: title, description, ingredient names, group headings, steps, notes, keywords, `serving_size`. Translate, do not summarize: same content, same level of detail, nothing added or dropped.
+
+- Title: translate it; keep a dish name that is used as-is in German (Pad Thai, Big Mac Salad, Bang Bang Shrimp, Fish 'n' Chips). Put the printed title into `original_title` when yours differs.
+- Ingredients: use the usual German name (heavy cream → Sahne, scallions → Frühlingszwiebeln, cilantro → Koriandergrün, all-purpose flour → Weizenmehl Type 405). Keep brand names and product names that have no German equivalent, optionally with a short German explanation in parentheses.
+- A German source stays as it is (no rewording).
+
+# Units: metric, original in parentheses
+
+Ingredient lines, steps, description and notes use metric units. Where the source uses other units, convert them and keep the original in parentheses right after the converted amount, so nothing of the source is lost:
+
+- `120 g Weizenmehl (1 cup)`, `240 ml Milch (1 cup)`, `115 g Butter (1 stick)`, `450 g Hähnchenbrust (1 lb)`, `110 g Hähnchenbrust (4 oz)`, `30 ml Zitronensaft (1 fl oz)`
+- Oven and pan temperatures: `bei 180 °C (360 °F) backen`; sizes: `Form 23 × 33 cm (9 × 13 inch)`
+- Cups and spoons of dry ingredients → grams using the ingredient's typical density (flour ≈ 120–130 g/cup, sugar ≈ 200 g/cup, brown sugar ≈ 220 g/cup, rice ≈ 185 g/cup, grated cheese ≈ 100 g/cup, chopped vegetables by sense); liquids → ml (1 cup = 240 ml). Round to sensible kitchen amounts (5 g / 5 ml steps, 10 g above 100 g).
+- tbsp/tsp become EL/TL directly (`2 EL Mayonnaise`, no parentheses needed); a pinch is `1 Prise`; counts stay counts (`1 Ei`, `5 Scheiben Gewürzgurke`).
+- Amounts that are already metric stay unchanged and get no parentheses.
+
 # Rules
 
-- The section headers `## Zutaten`/`## Ingredients` and `## Zubereitung`/`## Instructions` are parsed by the app: use them exactly. If the source has no steps at all, omit the Zubereitung section and say so in the notes.
-- Keep the original language of the recipe. Transcribe faithfully: no invented quantities, steps, times or temperatures. Drop ads, comments, ratings, navigation cruft. Fix obvious OCR and line-break breakage.
-- Where the source is ambiguous or contradictory (e.g. an ingredient used in the steps but missing from the list), keep it as printed and add a short note under Notizen/Notes.
+- The section headers `## Zutaten` and `## Zubereitung` are parsed by the app: use them exactly. If the source has no steps at all, omit the Zubereitung section and say so in the notes.
+- Transcribe faithfully: no invented quantities, steps, times or temperatures. Drop ads, comments, ratings, navigation cruft. Fix obvious OCR and line-break breakage.
+- Where the source is ambiguous or contradictory (e.g. an ingredient used in the steps but missing from the list), keep it as printed and add a short note under Notizen.
 - Do not include a `<today>` placeholder anywhere; use the actual dates from the user message.

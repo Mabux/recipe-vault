@@ -69,6 +69,8 @@ An optional **AI importer** turns PDFs, photos, Word/Excel files and web links i
 - Watches a folder (for example a OneDrive folder synced to a NAS) and imports new files every 5 minutes.
 - Understands **PDF, photos (including HEIC), DOCX, XLSX, TXT, MD**, and **web links**: recipe websites, YouTube and TikTok video descriptions.
 - Splits collection PDFs into individual recipes and skips non-recipes and duplicates.
+- **Everything ends up in German:** recipes in other languages are translated completely (title, ingredients, steps, notes). US/imperial units are converted to metric with the original kept in parentheses, e.g. `120 g Weizenmehl (1 cup)` or `180 °C (360 °F)`. The original language and title are kept in `original_language` / `original_title`.
+- **MCP server and HTTP API:** Claude (Claude Code, Claude Desktop, an MCP gateway …) can add recipes from a link, text or file and search the vault directly, without the web app. See [importer/README.md](importer/README.md#mcp-server).
 - Finds a matching **photo**: the page's preview image or the largest photo in the PDF.
 - Makes **one Git commit per recipe** and writes a report (`IMPORT-REPORT.md`) listing anything it skipped or that failed.
 
@@ -419,6 +421,8 @@ After changing code in `app/` or `importer/`, use **Pull and redeploy** on the s
 | Method | How |
 |---|---|
 | **From the app** | Click **+ Rezept**, then upload a file, paste a link, or paste the recipe text (tab **Text**). The app shows progress and links to the new recipe when it is done. *(Needs the importer.)* |
+| **Via Claude (MCP)** | Connect the importer's MCP server (`http://<host>:8099/mcp`) and ask Claude to add a recipe from a link, text or file. *(Needs the importer.)* |
+| **Via HTTP API** | `POST /api/import/url`, `/api/import/text` or `/api/import/file` on the importer, see [importer/README.md](importer/README.md#import-aus-der-app). *(Needs the importer.)* |
 | **Drop a file** | Copy a PDF, photo or document into the importer's inbox folder. It is picked up within about 5 minutes. *(Needs the importer.)* |
 | **By hand** | In your data repo, create `recipes/<year>/<yyyy-mm-dd>-<slug>.md` following the [format](#recipe-file-format), optionally add a photo under `images/`, then commit and push. |
 | **In the Gitea web UI** | Open the data repository → `recipes/` → **New File**, paste the Markdown, and commit. |
