@@ -505,12 +505,17 @@ def inbox_source(meta: dict) -> Path | None:
     return path if path.is_file() else None
 
 
+def page_title(meta: dict) -> str:
+    """The recipe's title as printed on its page (before translation)."""
+    return str(meta.get("original_title") or meta.get("title") or "")
+
+
 def find_image(meta: dict, md: str, source: Path | None):
     """(webp bytes, image_source) from the recipe page or the source PDF, else None.
     No automatic stock-photo search: a wrong dish photo is worse than none."""
     try:
         if meta.get("source_url"):
-            got = images.from_url(str(meta["source_url"]))
+            got = images.from_url(str(meta["source_url"]), page_title(meta))
             if got:
                 return images.to_webp(got[0]), str(meta["source_url"])
         if source and source.suffix.lower() == ".pdf":
@@ -817,7 +822,7 @@ def find_photo(client, job: dict, md: str) -> None:
     url = str(meta.get("source_url") or "")
     if url and url not in exclude and url != str(meta.get("image_source") or ""):
         job["step"] = "Foto auf der Rezeptseite suchen …"
-        got = images.from_url(url)
+        got = images.from_url(url, page_title(meta))
         if got:
             return save_candidate(job, images.to_webp(got[0]), url)
     pdf = inbox_source(meta)

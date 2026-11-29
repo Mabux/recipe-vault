@@ -1,7 +1,8 @@
 """Find a dish photo for a recipe and store it as a small WebP.
 
 Sources, best first:
-  1. the recipe's web page: og:image / JSON-LD image (YouTube: video thumbnail)
+  1. the recipe's web page: og:image / JSON-LD image; on pages with several recipes the photo
+     next to the recipe's heading (YouTube: video thumbnail)
   2. the largest photo embedded in the source PDF (on the recipe's pages)
   3. Wikimedia Commons: freely licensed photo found by search term (with attribution)
 
@@ -63,8 +64,103 @@ def filename(slug: str, webp: bytes) -> str:
 
 # ------------------------------------------------------------------ web ----
 
-def from_url(page_url: str):
-    """(image bytes, image url) from a recipe page, or None."""
+NOT_A_DISH = re.compile(r"logo|avatar|gravatar|head-?shot|portrait|profile|author|icon|emoji|sprite|badge|"
+                        r"pixel|spinner|placeholder|banner|/ads?/", re.I)
+
+
+def _norm_words(s: str) -> set[str]:
+    s = html.unescape(re.sub(r"<[^>]+>", " ", s)).lower()
+    s = s.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    return {w for w in re.findall(r"[a-z0-9]+", s) if len(w) > 2 and w not in {"the", "and", "with", "mit", "und"}}
+
+
+def _match(title: str, text: str) -> float:
+    """How well a heading matches a recipe title (0..1): share of the shorter word set found in the other."""
+    a, b = _norm_words(title), _norm_words(text)
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
+def _content_images(page: str, base: str, start: int = 0, end: int | None = None) -> list[tuple[int, str]]:
+    """(position, absolute url) of photo-like <img> tags in page[start:end]; avatars, logos, icons left out."""
+    out = []
+    for m in re.finditer(r"<img\b[^>]*>", page[start:end]):
+        tag = m[0]
+        src = next((v for k in ("data-lazy-src", "data-src", "src")
+                    if (v := (re.search(rf'\s{k}=["\']([^"\']+)', tag) or [None, None])[1])), None)
+        if not src or src.startswith("data:") or re.search(r"\.(svg|gif)(\?|$)", src, re.I):
+            continue
+        alt = (re.search(r'\salt=["\']([^"\']*)', tag) or [None, ""])[1]
+        cls = (re.search(r'\sclass=["\']([^"\']*)', tag) or [None, ""])[1]
+        if NOT_A_DISH.search(src) or NOT_A_DISH.search(alt) or NOT_A_DISH.search(cls):
+            continue
+        w = re.search(r'\swidth=["\']?(\d+)', tag)
+        if w and int(w[1]) < 200:
+            continue
+        out.append((start + m.start(), urllib.parse.urljoin(base, html.unescape(src))))
+    return out
+
+
+def _section_image(page: str, base: str, title: str) -> str | None:
+    """Photo of one recipe on a page with several: the first photo after the heading that best
+    matches the title (before the next heading), else the last photo just before it."""
+    heads = [(m.start(), m.end(), m[1]) for m in re.finditer(r"<h[1-4]\b[^>]*>(.*?)</h[1-4]>", page, re.S)]
+    scored = [(_match(title, h[2]), i) for i, h in enumerate(heads)]
+    best, i = max(scored, default=(0.0, -1))
+    if best < 0.6:
+        return None
+    _, h_end, _ = heads[i]
+    nxt = heads[i + 1][0] if i + 1 < len(heads) else len(page)
+    after = _content_images(page, base, h_end, nxt)
+    if after:
+        return after[0][1]
+    prev = heads[i - 1][1] if i > 0 else 0
+    before = _content_images(page, base, prev, heads[i][0])
+    return before[-1][1] if before else None
+
+
+def _jsonld_images(page: str, title: str = "") -> list[str]:
+    """Images from schema.org data, best first: the matching Recipe, any Recipe, then the
+    article/page. Person/Organization images (author photo, logo) never count."""
+    recipes, pages = [], []
+
+    def first(img):
+        if isinstance(img, list):
+            img = img[0] if img else None
+        if isinstance(img, dict):
+            img = img.get("url") or img.get("contentUrl")
+        return img if isinstance(img, str) and img.startswith("http") else None
+
+    def walk(node):
+        if isinstance(node, list):
+            for n in node:
+                walk(n)
+        elif isinstance(node, dict):
+            types = node.get("@type", "")
+            types = types if isinstance(types, list) else [types]
+            img = first(node.get("image") or node.get("primaryImageOfPage") or node.get("thumbnailUrl"))
+            if "Recipe" in types and img:
+                recipes.append((_match(title, str(node.get("name", ""))) if title else 0, img))
+            elif img and set(types) & {"Article", "BlogPosting", "NewsArticle", "WebPage", "VideoObject"}:
+                pages.append(img)
+            for k, v in node.items():
+                if k != "image" and isinstance(v, (dict, list)):
+                    walk(v)
+
+    for block in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', page, re.S | re.I):
+        try:
+            walk(json.loads(block.strip()))
+        except ValueError:
+            continue
+    recipes.sort(key=lambda r: -r[0])
+    return [img for _, img in recipes] + pages
+
+
+def from_url(page_url: str, title: str = ""):
+    """(image bytes, image url) from a recipe page, or None.
+    title: the recipe's title as printed on the page; on a page with several recipes it picks
+    the photo of that recipe instead of the page's main photo."""
     m = re.search(r"(?:youtube\.com/watch\?v=|youtu\.be/)([\w-]{6,})", page_url)
     if m:
         for name in ("maxresdefault", "hqdefault"):
@@ -81,24 +177,31 @@ def from_url(page_url: str):
         except Exception:
             return None
     try:
-        page = _get(page_url, limit=2_000_000).decode("utf-8", "replace")
+        page = _get(page_url, limit=4_000_000).decode("utf-8", "replace")
     except Exception:
         return None
-    patterns = [
-        r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)',
-        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
-        r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)',
-        r'"image"\s*:\s*\[?\s*"(https?:[^"]+)"',
-        r'"image"\s*:\s*\{[^}]*"url"\s*:\s*"(https?:[^"]+)"',
-    ]
-    for pat in patterns:
-        m = re.search(pat, page)
-        if m:
-            url = urllib.parse.urljoin(page_url, html.unescape(m[1]).replace("\\/", "/"))
-            try:
-                return _get(url), url
-            except Exception:
-                continue
+    meta_imgs = []
+    for pat in (r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)',
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+                r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)'):
+        meta_imgs += re.findall(pat, page)
+    meta_imgs = [u for u in meta_imgs if not NOT_A_DISH.search(u)]
+    section = _section_image(page, page_url, title) if title else None
+    page_title = (re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', page)
+                  or re.search(r"<title[^>]*>(.*?)</title>", page, re.S) or [None, ""])[1]
+    part_of_page = section and _match(title, page_title) < 0.8  # one of several recipes on the page
+    candidates = ([section] if part_of_page else []) + meta_imgs + _jsonld_images(page, title) \
+        + ([section] if section else [])  # nothing found: no photo rather than a wrong one
+    seen = set()
+    for raw in candidates:
+        url = urllib.parse.urljoin(page_url, html.unescape(raw).replace("\\/", "/"))
+        if url in seen or NOT_A_DISH.search(url):
+            continue
+        seen.add(url)
+        try:
+            return _get(url), url
+        except Exception:
+            continue
     return None
 
 
