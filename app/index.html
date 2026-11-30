@@ -106,6 +106,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.2; marg
 .ing li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .steps { padding-left: 22px; margin: 0; }
 .steps li { margin-bottom: 12px; padding-left: 4px; }
+.step-p { margin: 0 0 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 4px 0 20px; }
 .btn { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 999px;
   padding: 10px 20px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 15px; }
@@ -224,7 +225,7 @@ const store = {
 };
 const CACHE_KEY = "rv:files";
 // App version, shown next to the heading. Bump on every user-facing change to app/.
-const APP_VERSION = "1.3.3";
+const APP_VERSION = "1.4.0";
 try {  // per-blob cache of the old loader
   Object.keys(localStorage).filter(k => k.startsWith("rv:blob:")).forEach(k => localStorage.removeItem(k));
 } catch {}
@@ -312,6 +313,42 @@ function parseFrontmatter(text) {
   return meta;
 }
 
+/* The method is a list of blocks {group, text, type}: "li" = numbered step,
+   "p" = paragraph step, "intro" = text that is not a step. "### Teig" starts a
+   group and numbering restarts per group. A group without any list item uses
+   its paragraphs as (unnumbered) steps; in a group with a list, paragraphs are
+   only intro text ("Benötigt: Topf, Sieb …"). */
+function parseMethod(lines) {
+  const blocks = [];
+  let group = null, open = false;
+  for (const line of lines) {
+    if (line.startsWith("### ")) { group = line.slice(4).trim(); open = false; continue; }
+    if (!line.trim()) { open = false; continue; }
+    const s = line.match(/^\s*(\d+[.)]|[-*])\s+(.*)$/);
+    const last = blocks[blocks.length - 1];
+    if (s) blocks.push({ group, text: s[2].trim(), type: "li" });
+    else if (last && last.group === group && (open || (/^\s/.test(line) && last.type === "li"))) last.text += " " + line.trim();
+    else blocks.push({ group, text: line.trim(), type: "p" });
+    open = true;
+  }
+  const listGroups = new Set(blocks.filter(b => b.type === "li").map(b => b.group));
+  for (const b of blocks) if (b.type === "p" && listGroups.has(b.group)) b.type = "intro";
+  return blocks;
+}
+
+function methodHTML(method, fmt) {
+  let html = "", group, inList = false;
+  for (const b of method) {
+    if (b.group !== group || (inList && b.type !== "li")) {
+      if (inList) { html += "</ol>"; inList = false; }
+      if (b.group !== group) { group = b.group; if (group) html += `<h3>${esc(group)}</h3>`; }
+    }
+    if (b.type === "li" && !inList) { html += `<ol class="steps">`; inList = true; }
+    html += b.type === "li" ? `<li>${fmt(b.text)}</li>` : `<p class="step-p">${fmt(b.text)}</p>`;
+  }
+  return html + (inList ? "</ol>" : "");
+}
+
 function parseRecipe(md, path) {
   md = md.replace(/\r\n/g, "\n");
   let meta = {}, body = md;
@@ -319,7 +356,7 @@ function parseRecipe(md, path) {
   if (fm) { meta = parseFrontmatter(fm[1]); body = fm[2]; }
 
   let title = null, section = null, group = null;
-  const desc = [], ingredients = [], steps = [];
+  const desc = [], ingredients = [], methodLines = [];
   for (const raw of body.split("\n")) {
     const line = raw.trimEnd();
     if (line.startsWith("# ") && title === null) { title = line.slice(2).trim(); continue; }
@@ -337,14 +374,10 @@ function parseRecipe(md, path) {
         if (item.endsWith(":") && item.length < 40) group = item.slice(0, -1);
         else ingredients.push({ group, text: item });
       }
-    } else if (section === "steps") {
-      // "### Teig" splits the method into sub-sections; numbering restarts per section
-      if (line.startsWith("### ")) { group = line.slice(4).trim(); continue; }
-      const s = line.match(/^\s*(\d+[.)]|[-*])\s+(.*)$/);
-      if (s) steps.push({ group, text: s[2].trim() });
-      else if (line.trim() && steps.length) steps[steps.length - 1].text += " " + line.trim();
-    }
+    } else if (section === "steps") methodLines.push(line);
   }
+  const method = parseMethod(methodLines);
+  const steps = method.filter(b => b.type !== "intro");
   const slug = meta.slug || path.split("/").pop().replace(/\.md$/, "");
   const kw = meta.keywords;
   return {
@@ -352,7 +385,7 @@ function parseRecipe(md, path) {
     title: meta.title || title || slug,
     keywords: Array.isArray(kw) ? kw.map(String) : kw ? [String(kw)] : [],
     description: desc.join(" "),
-    ingredients, steps,
+    ingredients, steps, method,
     nutrition: typeof meta.nutrition === "object" ? meta.nutrition : {},
   };
 }
@@ -621,7 +654,6 @@ function groupItems(list, fn) {
   return html;
 }
 const groupIngredients = (r, fn) => groupItems(r.ingredients, fn);
-const groupSteps = (r, fn) => groupItems(r.steps, fn);
 
 function renderDetail(r) {
   document.title = r.title;
@@ -663,10 +695,7 @@ function renderDetail(r) {
       header: g => `</ul><h3>${esc(g)}</h3><ul class="ing">`,
       item: i => `<li>${scaleText(i.text, f)}</li>`,
     })}</ul>`;
-    $("dSteps").innerHTML = `<ol class="steps">${groupSteps(r, {
-      header: g => `</ol><h3>${esc(g)}</h3><ol class="steps">`,
-      item: s => `<li>${scaleInline(s.text, f, r)}</li>`,
-    })}</ol>`.replace(/<ol class="steps"><\/ol>/g, "");
+    $("dSteps").innerHTML = methodHTML(r.method, t => scaleInline(t, f, r));
     if ($("dLead")) $("dLead").innerHTML = scaleInline(r.description, f, r);
     if (!$("dVal")) return;
     $("dVal").textContent = p.label();
