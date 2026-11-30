@@ -45,7 +45,9 @@ nutrition:              # only if the source states it; per serving
 
 ## Zubereitung
 
-1. ...                (numbered; merge tiny fragments, split walls of text; keep temperatures and times)
+### <Group>           (optional, only if the source splits the method into parts, e.g. Kartoffeln garen)
+
+1. ...                (numbered; merge tiny fragments, split walls of text; keep temperatures and times; numbering restarts at 1 after each ### group)
 
 ## Notizen            (optional: tips, variations, storage, and anything you had to interpret)
 
