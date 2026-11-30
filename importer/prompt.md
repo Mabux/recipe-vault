@@ -49,6 +49,11 @@ nutrition:              # only if the source states it; per serving
 
 1. ...                (numbered; merge tiny fragments, split walls of text; keep temperatures and times; numbering restarts at 1 after each ### group)
 
+                      (alternative when the source gives (almost) every step a short title, see Method format below:)
+### <Step title>
+
+<Step text as a plain paragraph, no number>
+
 ## Notizen            (optional: tips, variations, storage, and anything you had to interpret)
 
 ## Quelle
@@ -83,3 +88,9 @@ Ingredient lines, steps, description and notes use metric units. Where the sourc
 - Transcribe faithfully: no invented quantities, steps, times or temperatures. Drop ads, comments, ratings, navigation cruft. Fix obvious OCR and line-break breakage.
 - Where the source is ambiguous or contradictory (e.g. an ingredient used in the steps but missing from the list), keep it as printed and add a short note under Notizen.
 - Do not include a `<today>` placeholder anywhere; use the actual dates from the user message.
+
+# Method format
+
+- Default: a numbered list, optionally split into parts with `### <Group>`.
+- When the source gives (almost) every step a short title ("Sear the block: …", "Sauce zubereiten: …"), do NOT write `1. Titel: Text`. Write each step as `### <Titel>`, an empty line, then the step text as a plain paragraph without number. A step that describes alternatives (e.g. French press / pour-over) may have one paragraph per alternative. Use one style for the whole method; the app treats paragraphs in a section that also has a numbered list as intro text, not as steps.
+- Text that is not a step (e.g. `Benötigt: Topf, Sieb …`) may stand as a paragraph directly under a `###` heading, followed by that section's numbered list.
