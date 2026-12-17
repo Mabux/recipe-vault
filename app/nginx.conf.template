@@ -72,10 +72,16 @@ server {
         return 303 /;
     }
 
+    # limit_req runs after the rewrite phase, so an "if ... return" here would
+    # skip it. try_files comes after limit_req: count first, then check in @login.
     location = /auth/login {
         limit_except POST { deny all; }
         limit_req zone=login burst=5 nodelay;
         limit_req_status 429;
+        try_files /.no-such-file @login;
+    }
+
+    location @login {
         if ($http_x_password != "${APP_PASSWORD}") { return 401; }
         add_header Set-Cookie "rv_auth=${APP_SESSION_SECRET}; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax$rv_cookie_secure" always;
         add_header Cache-Control "no-store" always;
