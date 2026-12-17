@@ -35,7 +35,10 @@ server {
 
     # Share target (manifest.webmanifest). Normally sw.js answers this POST in
     # the browser; without an active service worker, just open the app.
+    # relative Location: behind the HTTPS reverse proxy nginx would otherwise
+    # build http://<host>/ without port or https
     location = /share {
+        absolute_redirect off;
         return 303 /;
     }
 
