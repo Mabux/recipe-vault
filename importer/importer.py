@@ -37,11 +37,12 @@ import queue
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import anthropic
 import yaml
 
+import bring
 import images
 import mcp_server
 
@@ -919,6 +920,10 @@ def run_edit_job(client, job: dict) -> None:
 REPO_LOCK = threading.Lock()
 API_PORT = int(os.environ.get("API_PORT", "8080"))
 MCP_TOKEN = os.environ.get("MCP_TOKEN", "").strip()  # optional: require "Authorization: Bearer <token>" on /mcp
+# "In Bring!": public address of the app that Bring!'s server can reach (https://...);
+# without it the app uses its own address
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+BRING_SECRET_FILE = DATA / "bring_secret"
 MAX_JOBS_PER_HOUR = int(os.environ.get("MAX_JOBS_PER_HOUR", "20"))
 UPLOAD_TYPES = IMAGE_TYPES | TEXT_TYPES | {".pdf", ".docx", ".xlsx"}
 JOBS: dict[str, dict] = {}
@@ -1109,6 +1114,10 @@ class Api(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?")[0] == "/mcp":
             return self.reply(405, {"message": "MCP: nur POST (Streamable HTTP ohne SSE)"})
+        if self.path.startswith("/bring/"):
+            return self.bring_page()
+        if self.path.startswith("/api/import/bring-link?"):
+            return self.bring_link()
         m = re.fullmatch(r"/api/import/jobs/([0-9a-f]{12})", self.path)
         if self.path == "/api/import/health":
             return self.reply(200, {"ok": True, "queue": JOB_QUEUE.qsize(), "generate": bool(GEMINI_KEY)})
@@ -1146,6 +1155,35 @@ class Api(BaseHTTPRequestHandler):
                 return self.reply(*submit_url(self.state, body.get("url", ""), via))
             return self.reply(*submit_text(self.state, str(body.get("text") or ""), str(body.get("title") or ""), via))
         self.reply(404, {"message": "Unbekannter Pfad"})
+
+    def bring_link(self):
+        """Signed public address of one recipe, for the "In Bring!" button (behind the app login)."""
+        rel = (parse_qs(urlsplit(self.path).query).get("path") or [""])[0]
+        if not RECIPE_PATH.fullmatch(rel) or not (REPO / rel).is_file():
+            return self.reply(404, {"message": "Rezept nicht gefunden"})
+        path = bring.public_path(bring.load_secret(BRING_SECRET_FILE), rel)
+        self.reply(200, {"path": path, **({"url": PUBLIC_URL + path} if PUBLIC_URL else {})})
+
+    def bring_page(self):
+        """Public page with the schema.org Recipe that Bring!'s server reads (no login, signed path)."""
+        rel = bring.resolve(bring.load_secret(BRING_SECRET_FILE), self.path)
+        try:
+            data = bring.page((REPO / rel).read_text(encoding="utf-8")).encode() if rel else None
+        except OSError as e:
+            log.warning("bring page: cannot read %s: %s", rel, e)
+            data = None
+        if data is None:
+            data, code = b"<!DOCTYPE html><title>Nicht gefunden</title><p>Nicht gefunden.</p>", 404
+        else:
+            code = 200
+            log.info("bring page served: %s", rel)
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Robots-Tag", "noindex, nofollow")
+        self.send_header("Cache-Control", "private, max-age=300")
+        self.end_headers()
+        self.wfile.write(data)
 
     def mcp(self, length: int):
         if MCP_TOKEN and self.headers.get("Authorization", "") != f"Bearer {MCP_TOKEN}":

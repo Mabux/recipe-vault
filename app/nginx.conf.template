@@ -157,6 +157,14 @@ server {
         add_header Cache-Control "private, max-age=31536000, immutable";
     }
 
+    # "In Bring!": public recipe page for Bring!'s server (title, servings,
+    # ingredients as schema.org Recipe). No login; the importer answers 404
+    # unless the path carries the recipe's HMAC signature.
+    location ~ "^/bring/[0-9a-f]{32}/[0-9]{4}/[a-z0-9-]+$" {
+        limit_except GET { deny all; }
+        proxy_pass ${IMPORTER_URL};
+    }
+
     # Adding recipes from the app: forwarded to the importer (OneDrive importer
     # container), which runs the same pipeline as for OneDrive files.
     location /api/import/ {

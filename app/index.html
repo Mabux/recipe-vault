@@ -233,7 +233,7 @@ const store = {
 };
 const CACHE_KEY = "rv:files";
 // App version, shown next to the heading. Bump on every user-facing change to app/.
-const APP_VERSION = "1.6.2";
+const APP_VERSION = "1.7.0";
 try {  // per-blob cache of the old loader
   Object.keys(localStorage).filter(k => k.startsWith("rv:blob:")).forEach(k => localStorage.removeItem(k));
 } catch {}
@@ -688,6 +688,7 @@ function renderDetail(r) {
     <div class="actions">
       ${r.steps.length ? `<a class="btn" href="#/cook/${encodeURIComponent(r.slug)}">Kochansicht starten</a>` : ""}
       <a class="btn ghost" href="#/edit/${encodeURIComponent(r.slug)}">Bearbeiten</a>
+      ${r.ingredients.length ? `<a class="btn ghost" id="dBring" target="_blank" rel="noopener" hidden>In Bring!</a>` : ""}
       <span class="src">${[r.author && esc(r.author),
         r.source_url && `<a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">${esc(r.source_site || "Quelle")}</a>`]
         .filter(Boolean).join(" · ")}</span>
@@ -712,11 +713,33 @@ function renderDetail(r) {
     $("dOrig").hidden = f === 1;
     $("dOrig").textContent = p.base ? `Mengen umgerechnet · Original: ${fmtAmount(p.base)} Port.` : "Mengen umgerechnet";
   };
+  const bring = $("dBring");
+  const drawBring = () => { if (bring?.dataset.url) bring.href = bringLink(bring.dataset.url, p); };
+  if (bring) publicRecipeUrl(r).then(url => { bring.dataset.url = url; drawBring(); bring.hidden = false; })
+    .catch(err => console.warn("no Bring! link:", err));
   if ($("dMinus")) {
-    $("dMinus").onclick = () => { p.step(-1); draw(); };
-    $("dPlus").onclick = () => { p.step(1); draw(); };
+    $("dMinus").onclick = () => { p.step(-1); draw(); drawBring(); };
+    $("dPlus").onclick = () => { p.step(1); draw(); drawBring(); };
   }
   draw();
+}
+
+/* "In Bring!": Bring!'s server loads a public page of the recipe (signed path
+   from the importer, see importer/bring.py) and opens it in the Bring! app,
+   ingredients scaled to the portions chosen here. */
+const PUBLIC_URLS = {};
+async function publicRecipeUrl(r) {
+  if (PUBLIC_URLS[r.path]) return PUBLIC_URLS[r.path];
+  const res = await fetch(`/api/import/bring-link?path=${encodeURIComponent(r.path)}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const j = await res.json();
+  return (PUBLIC_URLS[r.path] = j.url || location.origin + j.path);
+}
+
+function bringLink(url, p) {
+  const q = new URLSearchParams({ url, source: "web" });
+  if (p.base) { q.set("baseQuantity", p.base); q.set("requestedQuantity", Math.max(1, Math.round(p.base * p.factor()))); }
+  return `https://api.getbring.com/rest/bringrecipes/deeplink?${q}`;
 }
 
 /* ---------- cook view ----------------------------------------------------- */

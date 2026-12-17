@@ -24,6 +24,7 @@ services:
       MAX_JOBS_PER_HOUR: ${MAX_JOBS_PER_HOUR:-20}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}            # optional: "KI-Bild generieren" when editing
       IMAGE_MODEL: ${IMAGE_MODEL:-gemini-2.5-flash-image}
+      PUBLIC_URL: ${PUBLIC_URL:-}                    # optional: app address reachable from the internet (https://...), for "In Bring!"
       APP_URL: ${APP_URL:-}                          # optional: recipe links in MCP answers, e.g. http://nas:8096
       MCP_TOKEN: ${MCP_TOKEN:-}                      # optional: require "Authorization: Bearer <token>" on /mcp
       MCP_WAIT_SECONDS: ${MCP_WAIT_SECONDS:-240}

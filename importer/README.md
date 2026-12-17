@@ -68,6 +68,15 @@ Aufträge laufen nacheinander und teilen sich mit dem OneDrive-Scan eine Sperre 
 
 Bei `url` und `text` kann `"via": "api"` mitgegeben werden: dann steht in der Quelle-Zeile „per API“ statt „per App-Upload“, und `source_file` beginnt mit `API/`.
 
+## In Bring! (Einkaufsliste)
+
+Der Knopf **In Bring!** in der App schickt die Zutaten eines Rezepts an die Bring!-Einkaufsliste. Bring! bekommt dafür nur eine Adresse: Sein Server lädt die Seite und liest das schema.org-Rezept (JSON-LD). Weil die App hinter dem Login liegt, liefert der Importer pro Rezept eine öffentliche Seite unter einem nicht zu erratenden Pfad:
+
+- `GET /api/import/bring-link?path=recipes/<jahr>/<datei>.md` (hinter dem App-Login) → `{"path": "/bring/<signatur>/<jahr>/<slug>", "url": "<PUBLIC_URL>/bring/…"}`
+- `GET /bring/<signatur>/<jahr>/<slug>` (ohne Login, nginx reicht nur diesen Pfad durch) → Titel, Portionen und Zutaten als HTML + schema.org `Recipe`; mit falscher Signatur `404`. Anmerkungen nur in US-Einheiten wie „(2 cups)“ fallen weg, damit Bring! keine zweite Menge liest.
+- Signatur: HMAC-SHA256 über den Rezeptpfad mit einem Schlüssel, den der Importer beim ersten Aufruf in `data/bring_secret` anlegt. Datei löschen = alle Bring!-Links ungültig.
+- `PUBLIC_URL` (z. B. `https://rezepte.example.org`): Adresse der App, die Bring!s Server aus dem Internet erreicht. Ohne sie nimmt die App ihre eigene Adresse, im Heimnetz (`http://…`) klappt der Import dann nicht.
+
 ## Sprache und Einheiten
 
 Jedes Rezept wird auf **Deutsch** angelegt. Ist die Quelle in einer anderen Sprache, übersetzt Claude den kompletten Text (Titel, Beschreibung, Zutaten, Schritte, Notizen, Stichwörter). `language: de`, dazu `original_language` (z. B. `en`) und `original_title`. Nicht-metrische Einheiten werden umgerechnet, das Original bleibt in Klammern: `120 g Weizenmehl (1 cup)`, `bei 180 °C (360 °F)`. EL/TL werden direkt übersetzt. Ältere fremdsprachige Rezepte lassen sich in der App über **Bearbeiten** → Claude („ins Deutsche übersetzen“) nachziehen.

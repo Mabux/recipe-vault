@@ -42,6 +42,10 @@ Ein einfaches Passwort für alle (`APP_PASSWORD`). Nach der Anmeldung bleibt das
 - Ohne die beiden Werte startet der Container nicht (`docker-entrypoint.d/10-check-auth.sh`).
 - Gegen Durchprobieren: höchstens 5 Anmeldeversuche pro Minute (hinter dem Reverse Proxy für alle zusammen).
 
+## In Bring!
+
+Auf jeder Rezeptseite schickt **In Bring!** die Zutaten an die Bring!-Einkaufsliste, umgerechnet auf die eingestellten Portionen. Auf dem Handy öffnet sich die Bring!-App, dort die Zutaten auswählen und zur Liste hinzufügen. Dafür holt die App beim Importer einen signierten öffentlichen Link zum Rezept (`/bring/<signatur>/<jahr>/<slug>`, nur Titel, Portionen und Zutaten) und übergibt ihn an `api.getbring.com/rest/bringrecipes/deeplink`. Bring!s Server muss diese Adresse erreichen, also `PUBLIC_URL` im Importer auf die HTTPS-Adresse der App setzen. Details: [importer/README.md](../importer/README.md#in-bring-einkaufsliste).
+
 ## Teilen vom Handy (wie bei Bring)
 
 Rezepte lassen sich direkt aus anderen Apps importieren: Chefkoch, Instagram, YouTube, Browser, Fotos, Dateien. Die App öffnet **Rezept hinzufügen** und startet den Import sofort. Ein geteilter Link geht an `/api/import/url` (gesucht wird die erste `http(s)`-Adresse in Link, Text und Titel, weil viele Apps den Link in den Text stecken). Eine Datei (PDF, Foto, Word, Excel, Text) geht an `/api/import/file`. Reiner Text wird als Text importiert.

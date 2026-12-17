@@ -177,3 +177,25 @@ def test_token(api, monkeypatch):
     req = urllib.request.Request(base + "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode(),
                                  {"Content-Type": "application/json", "Authorization": "Bearer s3cret"})
     assert json.loads(urllib.request.urlopen(req).read())["result"] == {}
+
+
+def get(url):
+    try:
+        with urllib.request.urlopen(url) as r:
+            return r.status, r.headers, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read().decode()
+
+
+def test_bring_link_and_public_page(api):
+    mod, base, calls, repo = api
+    status, _, body = get(base + "/api/import/bring-link?path=recipes/2026/2026-10-04-bbq-chicken-wrap.md")
+    assert status == 200
+    path = json.loads(body)["path"]
+    assert path.startswith("/bring/") and path.endswith("/2026/2026-10-04-bbq-chicken-wrap")
+    status, headers, page = get(base + path)
+    assert status == 200 and headers["Content-Type"].startswith("text/html")
+    assert '"recipeIngredient": ["4 oz chicken breast"]' in page
+    assert get(base + path.replace(path.split("/")[2], "0" * 32))[0] == 404
+    assert get(base + "/api/import/bring-link?path=recipes/2026/nope.md")[0] == 404
+    assert get(base + "/api/import/bring-link?path=../state.json")[0] == 404
