@@ -9,6 +9,9 @@
 # docker-entrypoint.d/10-check-auth.sh refuses to start without both values,
 # so an empty password or secret can never match.
 
+# map keys longer than ~60 characters (the 64-character hex secret) need a bigger bucket
+map_hash_bucket_size 128;
+
 map $cookie_rv_auth $rv_authed {
     default 0;
     "${APP_SESSION_SECRET}" 1;
