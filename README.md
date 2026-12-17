@@ -314,6 +314,10 @@ The web app needs a token so it can read your private recipe repository.
    GITEA_BRANCH=main
    # The token from step 4
    GITEA_TOKEN=paste-your-token-here
+   # Login password for the app (letters, digits and . _ ! - only)
+   APP_PASSWORD=choose-a-password
+   # Value of the login cookie, at least 32 characters: openssl rand -hex 32
+   APP_SESSION_SECRET=paste-output-of-openssl-rand-hex-32
    # Port the app is reachable on
    APP_PORT=8095
    ```
@@ -408,7 +412,7 @@ This is the recommended setup on a NAS. Portainer pulls the compose file straigh
 1. Portainer → **Stacks → Add stack → Repository**.
 2. **Repository URL:** the URL of this **code** repo, e.g. `https://github.com/OWNER/recipe-vault.git` or your own copy in Gitea. Enable *Authentication* only if that repository is private.
 3. **Reference:** `refs/heads/main`. **Compose path:** `app/docker-compose.yml`.
-4. **Environment variables:** `GITEA_URL`, `GITEA_REPO` (your data repo) and `GITEA_TOKEN` (required). Optionally also `APP_PORT`, `GITEA_BRANCH` and `IMPORTER_URL`. See [`app/.env.example`](app/.env.example).
+4. **Environment variables:** `GITEA_URL`, `GITEA_REPO` (your data repo), `GITEA_TOKEN`, `APP_PASSWORD` and `APP_SESSION_SECRET` (required). Optionally also `APP_PORT`, `GITEA_BRANCH` and `IMPORTER_URL`. See [`app/.env.example`](app/.env.example).
 5. **Deploy the stack**, then open `http://<nas>:<APP_PORT>`.
 
 **Importer:** follow the same steps with compose path `importer/docker-compose.yml` and the variables from [Step 6](#step-6-optional--set-up-the-ai-importer).
@@ -473,6 +477,8 @@ python3 scripts/build_index.py ../recipe-vault-data
 | `GITEA_URL` | *(required)* | Gitea base URL as seen from the container, e.g. `http://192.168.1.10:3000` |
 | `GITEA_REPO` | *(required)* | Your recipe data repo as `owner/repository`, e.g. `your-user/recipe-vault-data` |
 | `GITEA_BRANCH` | `main` | Branch to read |
+| `APP_PASSWORD` | *(required)* | Password for the app login. Letters, digits and `. _ ! -` only |
+| `APP_SESSION_SECRET` | *(required)* | Value of the login cookie, at least 32 characters (`openssl rand -hex 32`). Change it to sign out every device |
 | `APP_PORT` | `8095` | Port the app is published on |
 | `IMPORTER_URL` | `http://127.0.0.1:8099` (= no importer) | Importer API, e.g. `http://192.168.1.10:8099`. Without an importer, **+ Rezept** shows an error |
 
@@ -514,8 +520,8 @@ python3 scripts/build_index.py ../recipe-vault-data
 
 ## Security notes
 
-- The app has **no login**. Run it only on your **home network**, or put it behind a reverse proxy with authentication before exposing it to the internet.
-- The Gitea token stays inside the nginx container. The browser can reach only four read-only `GET` endpoints.
+- The app has a **simple password login** (`APP_PASSWORD`). A device stays signed in until **Abmelden** (the cookie is renewed on every start; browsers keep it 400 days at most). Without a valid cookie, recipes, photos and the importer API answer `401`; only the empty page shell, icons and manifest are public. The container refuses to start without a password. Logins are rate-limited (5 per minute). Use HTTPS when the app is reachable from the internet.
+- The Gitea token stays inside the nginx container. The browser can reach only four read-only `GET` endpoints (after login).
 - Give the app token **read** permission only, and give the importer's deploy key access to **this one repository** only.
 - Keep `.env` files and everything under `secrets/` out of Git.
 - Anyone who can open the app can also add and **edit** recipes and use the AI features (which cost money). `MAX_JOBS_PER_HOUR` limits the AI jobs; every change is a Git commit and can be reverted.

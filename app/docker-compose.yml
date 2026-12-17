@@ -12,6 +12,9 @@ services:
       GITEA_REPO: ${GITEA_REPO:?set GITEA_REPO as owner/repo of your recipe data repo, e.g. your-user/recipe-vault-data}
       GITEA_BRANCH: ${GITEA_BRANCH:-main}
       GITEA_TOKEN: ${GITEA_TOKEN:?set GITEA_TOKEN (Gitea token with repository read access)}
+      # Login: one password for the app; the secret is the value of the login cookie
+      APP_PASSWORD: ${APP_PASSWORD:?set APP_PASSWORD (letters, digits and . _ ! - only)}
+      APP_SESSION_SECRET: ${APP_SESSION_SECRET:?set APP_SESSION_SECRET, at least 32 characters, e.g. openssl rand -hex 32}
       # Optional. nginx needs a literal address at startup; without an importer,
       # "+ Rezept" answers with an error (HTTP 502).
       IMPORTER_URL: ${IMPORTER_URL:-http://127.0.0.1:8099}

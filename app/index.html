@@ -191,6 +191,12 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.2; marg
 .edit textarea { width: 100%; min-height: 55vh; padding: 12px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--bg); color: var(--ink); font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
 .edit .note { font-size: 13px; color: var(--muted); margin: 0; }
+.login { max-width: 320px; margin: 18vh auto 0; text-align: center; }
+.login h1 { margin-bottom: 18px; }
+.login input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border: 1px solid var(--line, #ddd); border-radius: 10px; margin-bottom: 10px; }
+.login .btn { width: 100%; }
+.login .err { color: #b3261e; min-height: 1.4em; margin: 10px 0 0; font-size: 14px; }
+.top h1 .logout { border: 0; background: none; padding: 0; margin-left: 8px; cursor: pointer; font: 400 12px var(--font); color: var(--muted); text-decoration: underline; }
 .linkbtn { border: 0; background: none; color: var(--accent); padding: 0; cursor: pointer; text-decoration: underline; font-size: inherit; }
 .ebar { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 12px 0;
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
@@ -223,10 +229,11 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.2; marg
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  remove(k) { try { localStorage.removeItem(k); } catch {} },
 };
 const CACHE_KEY = "rv:files";
 // App version, shown next to the heading. Bump on every user-facing change to app/.
-const APP_VERSION = "1.5.1";
+const APP_VERSION = "1.6.0";
 try {  // per-blob cache of the old loader
   Object.keys(localStorage).filter(k => k.startsWith("rv:blob:")).forEach(k => localStorage.removeItem(k));
 } catch {}
@@ -499,7 +506,7 @@ function renderList() {
   const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
   app.className = "wrap";
   app.innerHTML = `
-    <div class="top"><h1>Rezepte<span class="ver">v${APP_VERSION}</span></h1><div class="top-right"><span class="count" id="count"></span>
+    <div class="top"><h1>Rezepte<span class="ver">v${APP_VERSION}</span><button class="logout" id="logoutBtn" type="button">Abmelden</button></h1><div class="top-right"><span class="count" id="count"></span>
       <button class="add-btn" id="addBtn" type="button">+ Rezept</button>
       <div class="view" role="group" aria-label="Ansicht">
         <button data-v="cards"${VIEW === "cards" ? ' class="on"' : ""}>Karten</button><button data-v="index"${VIEW === "index" ? ' class="on"' : ""}>Index</button>
@@ -528,6 +535,7 @@ function renderList() {
   q.addEventListener("keydown", e => { if (e.key === "Escape" && q.value) { e.preventDefault(); clearSearch(); } });
   qClear.onclick = clearSearch;
   document.getElementById("addBtn").onclick = openAdd;
+  document.getElementById("logoutBtn").onclick = logout;
   document.querySelector(".view").onclick = e => {
     if (!e.target.dataset.v || e.target.dataset.v === VIEW) return;
     VIEW = e.target.dataset.v; store.set("rv:view", VIEW); renderList();
@@ -867,6 +875,7 @@ function setAddStatus(html, err = false) {
 /* POST -> job; poll until done/skipped/failed. onStep gets the progress text. */
 async function runJob(request, onStep) {
   const r = await request;
+  if (r.status === 401) throw new Error("Abgemeldet – bitte die Seite neu laden und anmelden.");
   let job = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
   if (!r.ok) throw new Error(job.message || `HTTP ${r.status}`);
   while (job.id && !["done", "skipped", "failed"].includes(job.status)) {
@@ -1175,9 +1184,54 @@ async function handleShare() {
 if ("serviceWorker" in navigator) {   // only on HTTPS (or localhost)
   navigator.serviceWorker.register("/sw.js").catch(err => console.warn("service worker not registered:", err));
 }
-handleShare().catch(err => console.error("share import failed:", err));
+
+/* ---------- login ----------------------------------------------------------
+   One password (APP_PASSWORD, checked by nginx). nginx sets an HttpOnly cookie
+   that lasts until "Abmelden"; /gitea/* and /api/* answer 401 without it. */
+function renderLogin(onSuccess) {
+  document.title = "Rezepte – Anmelden";
+  app.className = "wrap";
+  app.innerHTML = `<form class="login" id="loginForm">
+      <h1>Rezepte</h1>
+      <input type="password" id="pw" placeholder="Passwort" autocomplete="current-password" required autofocus>
+      <button class="btn" id="loginGo">Anmelden</button>
+      <p class="err" id="loginErr" aria-live="polite"></p>
+    </form>`;
+  const err = document.getElementById("loginErr"), go = document.getElementById("loginGo");
+  document.getElementById("loginForm").onsubmit = async e => {
+    e.preventDefault();
+    err.textContent = ""; go.disabled = true;
+    try {
+      const r = await fetch("/auth/login", { method: "POST", headers: { "X-Password": document.getElementById("pw").value } });
+      if (r.ok) return onSuccess();
+      err.textContent = r.status === 429 ? "Zu viele Versuche – bitte eine Minute warten." : "Falsches Passwort.";
+    } catch (ex) {   // a header value with umlauts etc. throws before sending
+      err.textContent = ex instanceof TypeError && navigator.onLine ? "Falsches Passwort." : "Keine Verbindung.";
+    } finally { go.disabled = false; }
+  };
+}
+
+async function logout() {
+  if (!confirm("Auf diesem Gerät abmelden?")) return;
+  try { await fetch("/auth/logout", { method: "POST" }); } catch {}
+  store.remove(CACHE_KEY);
+  location.replace("/");
+}
+
+/* 401 -> login page (and forget the recipes kept on this device);
+   no answer at all (offline) -> start with the recipes kept on this device */
+async function boot() {
+  let status = 0;
+  try { status = (await fetch("/auth/check", { cache: "no-store" })).status; }
+  catch (err) { console.warn("login check failed, starting offline:", err); }
+  if (status === 401) { store.remove(CACHE_KEY); return renderLogin(boot); }
+  startApp();
+  handleShare().catch(err => console.error("share import failed:", err));
+}
+boot();
 
 /* ---------- start --------------------------------------------------------- */
+function startApp() {
 let cached = null;
 try { cached = JSON.parse(store.get(CACHE_KEY)); } catch {}
 if (cached) { RECIPES = toRecipes(cached); route(); }
@@ -1198,6 +1252,7 @@ fetchFiles()
     if (cached) return console.warn("refresh failed, showing cached recipes:", err);
     app.innerHTML = `<p class="msg">Rezepte konnten nicht geladen werden.<br><small>${esc(err.message)}</small></p>`;
   });
+}
 </script>
 </body>
 </html>

@@ -2,6 +2,33 @@
 # ${GITEA_*} placeholders are filled from the container environment at start
 # (official nginx image: /etc/nginx/templates/*.template -> envsubst).
 # The token is added here, server-side; it never reaches the browser.
+#
+# Login: one password (APP_PASSWORD). POST /auth/login with header X-Password
+# sets the cookie rv_auth=APP_SESSION_SECRET (400 days, renewed by /auth/check); /gitea/* and /api/*
+# answer 401 without it. Changing APP_SESSION_SECRET signs out every device.
+# docker-entrypoint.d/10-check-auth.sh refuses to start without both values,
+# so an empty password or secret can never match.
+
+map $cookie_rv_auth $rv_authed {
+    default 0;
+    "${APP_SESSION_SECRET}" 1;
+}
+# Secure only behind the HTTPS reverse proxy; on plain http (LAN port) the
+# browser would drop a Secure cookie
+map $http_x_forwarded_proto $rv_cookie_secure {
+    default "";
+    https "; Secure";
+}
+# Against guessing the password. Behind the reverse proxy all requests share
+# one address, so this is a global limit, plenty for one household.
+# Browsers keep a cookie at most 400 days (Chrome caps Max-Age), so
+# /auth/check renews it on every app start: signed in until "Abmelden".
+# Empty for requests without the cookie -> add_header sends nothing.
+map $rv_authed $rv_renew_cookie {
+    default "";
+    1 "rv_auth=${APP_SESSION_SECRET}; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax$rv_cookie_secure";
+}
+limit_req_zone $binary_remote_addr zone=login:1m rate=5r/m;
 
 # Server-side cache for recipe photos: each image is fetched from Gitea once.
 # Names contain a content hash, so cached files never go stale.
@@ -42,6 +69,29 @@ server {
         return 303 /;
     }
 
+    location = /auth/login {
+        limit_except POST { deny all; }
+        limit_req zone=login burst=5 nodelay;
+        limit_req_status 429;
+        if ($http_x_password != "${APP_PASSWORD}") { return 401; }
+        add_header Set-Cookie "rv_auth=${APP_SESSION_SECRET}; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax$rv_cookie_secure" always;
+        add_header Cache-Control "no-store" always;
+        return 204;
+    }
+
+    location = /auth/check {
+        add_header Cache-Control "no-store" always;
+        add_header Set-Cookie $rv_renew_cookie always;
+        if ($rv_authed = 0) { return 401; }
+        return 204;
+    }
+
+    location = /auth/logout {
+        limit_except POST { deny all; }
+        add_header Set-Cookie "rv_auth=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax$rv_cookie_secure" always;
+        return 204;
+    }
+
     # nginx's mime.types has no entry for .webmanifest
     location = /manifest.webmanifest {
         types { }
@@ -51,6 +101,7 @@ server {
 
     # File list of the repo branch
     location = /gitea/tree {
+        if ($rv_authed = 0) { return 401; }
         limit_except GET { deny all; }
         proxy_set_header Authorization "token ${GITEA_TOKEN}";
         proxy_set_header Accept "application/json";
@@ -59,16 +110,18 @@ server {
 
     # Single file content by blob SHA (immutable, so cacheable forever)
     location ~ "^/gitea/blob/([0-9a-f]{40,64})$" {
+        if ($rv_authed = 0) { return 401; }
         limit_except GET { deny all; }
         proxy_set_header Authorization "token ${GITEA_TOKEN}";
         proxy_set_header Accept "application/json";
         proxy_pass ${GITEA_URL}/api/v1/repos/${GITEA_REPO}/git/blobs/$1;
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Cache-Control "private, max-age=31536000, immutable";
     }
 
     # recipes/ of the branch as one .tar.gz (~100 KB) — the app's main data source:
     # one request instead of one per recipe; images stay out of it
     location = /gitea/archive {
+        if ($rv_authed = 0) { return 401; }
         limit_except GET { deny all; }
         proxy_set_header Authorization "token ${GITEA_TOKEN}";
         proxy_pass ${GITEA_URL}/api/v1/repos/${GITEA_REPO}/archive/${GITEA_BRANCH}.tar.gz?path=recipes;
@@ -78,6 +131,7 @@ server {
     # Recipe photos (images/<slug>-<hash>.webp). The hash changes with the
     # content, so browsers may keep them forever.
     location ~ "^/gitea/media/(images/[A-Za-z0-9._-]+\.(webp|jpg|jpeg|png))$" {
+        if ($rv_authed = 0) { return 401; }
         limit_except GET { deny all; }
         proxy_set_header Authorization "token ${GITEA_TOKEN}";
         proxy_pass ${GITEA_URL}/api/v1/repos/${GITEA_REPO}/media/$1?ref=${GITEA_BRANCH};
@@ -91,12 +145,13 @@ server {
         proxy_hide_header Content-Security-Policy;
         proxy_hide_header Content-Disposition;
         proxy_hide_header Set-Cookie;
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Cache-Control "private, max-age=31536000, immutable";
     }
 
     # Adding recipes from the app: forwarded to the importer (OneDrive importer
     # container), which runs the same pipeline as for OneDrive files.
     location /api/import/ {
+        if ($rv_authed = 0) { return 401; }
         client_max_body_size 31m;
         proxy_request_buffering on;
         proxy_read_timeout 120s;
