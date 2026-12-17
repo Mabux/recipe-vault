@@ -27,6 +27,18 @@ server {
         add_header Cache-Control "public, max-age=86400";
     }
 
+    # Share helper and service worker (Android "Teilen"). no-cache, so a new
+    # version is picked up on the next start.
+    location ~ "^/(share|sw)\.js$" {
+        add_header Cache-Control "no-cache";
+    }
+
+    # Share target (manifest.webmanifest). Normally sw.js answers this POST in
+    # the browser; without an active service worker, just open the app.
+    location = /share {
+        return 303 /;
+    }
+
     # nginx's mime.types has no entry for .webmanifest
     location = /manifest.webmanifest {
         types { }

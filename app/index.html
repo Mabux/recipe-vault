@@ -210,6 +210,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.2; marg
 <body>
 <div id="app" class="wrap"><p class="msg">Lade Rezepte …</p></div>
 
+<script src="/share.js"></script>
 <script>
 "use strict";
 /* ---------- data loading --------------------------------------------------
@@ -225,7 +226,7 @@ const store = {
 };
 const CACHE_KEY = "rv:files";
 // App version, shown next to the heading. Bump on every user-facing change to app/.
-const APP_VERSION = "1.4.0";
+const APP_VERSION = "1.5.0";
 try {  // per-blob cache of the old loader
   Object.keys(localStorage).filter(k => k.startsWith("rv:blob:")).forEach(k => localStorage.removeItem(k));
 } catch {}
@@ -1135,6 +1136,46 @@ function renderEdit(r) {
   $("eCancel").onclick = () => leave();
   $("eBack").onclick = e => { e.preventDefault(); leave(e); };
 }
+
+/* ---------- shared from the phone ("Teilen") -------------------------------
+   Android: share target in manifest.webmanifest -> sw.js parks the POST in
+   Cache Storage -> /?share=pending. iPhone: a shortcut opens /?url=<link>.
+   Either way the add dialog opens and the import starts right away. */
+const SHARE_CACHE = "rv-share";   // same name as in sw.js
+
+async function takeStashedShare() {
+  const cache = await caches.open(SHARE_CACHE);
+  const metaRes = await cache.match("/share/meta");
+  if (!metaRes) return {};
+  const meta = await metaRes.json();
+  const fileRes = meta.file && await cache.match("/share/file");
+  const file = fileRes ? new File([await fileRes.blob()], meta.file.name, { type: meta.file.type }) : null;
+  await Promise.all([cache.delete("/share/meta"), cache.delete("/share/file")]);
+  return { payload: meta, file };
+}
+
+async function handleShare() {
+  const params = new URLSearchParams(location.search);
+  const state = params.get("share");
+  let payload = RecipeShare.sharePayloadFromParams(params), file = null;
+  if (state === "pending") ({ payload = null, file = null } = await takeStashedShare());
+  if (state || payload) history.replaceState(null, "", location.pathname + location.hash);   // no re-import on reload
+  if (state === "failed") return showAddResult("Fehlgeschlagen", "<p>Die geteilten Daten konnten nicht gelesen werden.</p>", "failed");
+  if (!payload && !file) return;
+  openAdd();
+  if (addBusy) return;   // an import is already running in this tab
+  const link = !file && RecipeShare.findSharedLink(payload || {});
+  if (file) pickFile(file);
+  else if (link) { setAddMode("url"); document.getElementById("urlIn").value = link; }
+  else { setAddMode("text"); document.getElementById("textIn").value = [payload.title, payload.text].filter(Boolean).join("\n"); }
+  document.activeElement?.blur();   // no on-screen keyboard while it imports
+  submitAdd();
+}
+
+if ("serviceWorker" in navigator) {   // only on HTTPS (or localhost)
+  navigator.serviceWorker.register("/sw.js").catch(err => console.warn("service worker not registered:", err));
+}
+handleShare().catch(err => console.error("share import failed:", err));
 
 /* ---------- start --------------------------------------------------------- */
 let cached = null;

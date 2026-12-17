@@ -10,7 +10,8 @@ Die Markdown-Dateien werden nur gelesen, nie verändert. Neue Rezepte erscheinen
 |---|---|
 | `index.html` | Die ganze App: HTML, CSS, JavaScript (keine Abhängigkeiten) |
 | `nginx.conf.template` | Liefert `index.html` aus und reicht vier **nur lesende** Gitea-Aufrufe durch |
-| `favicon.svg`, `icons/`, `manifest.webmanifest` | Favicon und Icon für den Home-Bildschirm (iOS/Android). `icons/icon-square.svg` ist die Vorlage für die PNGs |
+| `favicon.svg`, `icons/`, `manifest.webmanifest` | Favicon und Icon für den Home-Bildschirm (iOS/Android). `icons/icon-square.svg` ist die Vorlage für die PNGs. Das Manifest meldet die App auch als Teilen-Ziel an |
+| `share.js`, `sw.js` | Teilen vom Handy: Link-Erkennung (`share.js`, Tests in `tests/`) und Service Worker, der geteilte Inhalte auf Android entgegennimmt (`sw.js`) |
 | `Dockerfile` | `nginx:alpine` + die Dateien oben |
 | `docker-compose.yml` | Stack für Portainer |
 
@@ -30,12 +31,40 @@ Der Browser lädt `/gitea/archive` – den Ordner `recipes/` als ein `.tar.gz` (
 
 Änderungen an der App selbst (`app/`) kommen per *Pull and redeploy* in Portainer.
 
+## Teilen vom Handy (wie bei Bring)
+
+Rezepte lassen sich direkt aus anderen Apps importieren: Chefkoch, Instagram, YouTube, Browser, Fotos, Dateien. Die App öffnet **Rezept hinzufügen** und startet den Import sofort. Ein geteilter Link geht an `/api/import/url` (gesucht wird die erste `http(s)`-Adresse in Link, Text und Titel, weil viele Apps den Link in den Text stecken). Eine Datei (PDF, Foto, Word, Excel, Text) geht an `/api/import/file`. Reiner Text wird als Text importiert.
+
+**Voraussetzung: HTTPS.** Android zeigt eine Web-App nur im Teilen-Menü, wenn sie installiert ist, und das geht nur über HTTPS (Service Worker). Also die App über einen Reverse Proxy mit Zertifikat ausliefern, z. B. als eigene Subdomain. Die App hat keinen Login: den Zugriff dort auf das Heimnetz (oder VPN) begrenzen, sonst kann jeder mit der Adresse Rezepte lesen und Importe auslösen. Über `http://<host>:<port>` funktioniert alles andere wie bisher, nur das Teilen nicht.
+
+### Android (Chrome, Edge, Samsung Internet)
+
+1. Die App über die HTTPS-Adresse in Chrome öffnen.
+2. Menü ⋮ → **App installieren** (bzw. **Zum Startbildschirm hinzufügen** → *Installieren*).
+3. In einer anderen App auf **Teilen** tippen → **Rezepte** wählen.
+
+Technik: `share_target` im Manifest schickt die geteilten Daten als `POST /share` (multipart: `title`, `text`, `url`, `file`). `sw.js` fängt den Request im Browser ab, legt die Daten kurz im Cache Storage ab und leitet auf `/?share=pending` um, wo die App sie abholt und wieder löscht. Ohne aktiven Service Worker leitet nginx `POST /share` einfach auf `/` um.
+
+### iPhone / iPad (Kurzbefehl)
+
+Safari unterstützt kein Teilen-Ziel für Web-Apps. Stattdessen ein Kurzbefehl, der im Teilen-Menü erscheint und die App mit dem Link öffnet (`/?url=<Link>`, die App behandelt auch `?text=` und `?title=`):
+
+1. App **Kurzbefehle** → **+** → Name: *Zu Rezepten*.
+2. Info (ⓘ) → **Im Share-Sheet anzeigen** einschalten, Typen: *URLs* und *Text*.
+3. Aktion **URL-Codierung** hinzufügen → Eingabe: *Kurzbefehl-Eingabe*.
+4. Aktion **URL** hinzufügen: `https://<deine-app-adresse>/?url=` und dahinter die Variable *URL-codierter Text*.
+5. Aktion **URLs öffnen** hinzufügen.
+
+Danach in Safari, Instagram usw. **Teilen** → **Zu Rezepten**. Die App öffnet sich in Safari und startet den Import. Fotos und PDFs gehen auf dem iPhone weiter über **+ Rezept** → *Datei*. Der Kurzbefehl braucht kein HTTPS, muss die App aber erreichen (also im Heimnetz oder über VPN).
+
 ## Lokal testen
 
 ```bash
 cp .env.example .env   # Werte eintragen, .env nie committen
 docker compose up --build
 ```
+
+Tests der Link-Erkennung (Node 18+, keine Abhängigkeiten): `node --test app/tests/share.test.mjs`
 
 ## Rezepte hinzufügen
 
